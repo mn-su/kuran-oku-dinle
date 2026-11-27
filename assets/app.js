@@ -46,6 +46,12 @@ document.addEventListener('DOMContentLoaded', () => {
         fallbackAr: 'http://qr.haktankuran.com/as/' 
     };
 
+    const RECITER_NAMES = {
+        davutkaya: 'Davut Kaya',
+        osmansahin: 'Osman Şahin',
+        everyayah: 'M. Alafasy'
+    };
+
     const SURAH_NAMES = [
         "Fatiha", "Bakara", "Âl-i İmrân", "Nisâ", "Mâide", "En'âm", "A'râf", "Enfâl", "Tevbe", "Yûnus",
         "Hûd", "Yûsuf", "Ra'd", "İbrâhîm", "Hicr", "Nahl", "İsrâ", "Kehf", "Meryem", "Tâhâ",
@@ -509,6 +515,38 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- Audio Oynatma Sistemi ---
 
+    function setMediaMetadata(metadata) {
+        try {
+            if (navigator.mediaSession && typeof window.MediaMetadata === 'function') {
+                navigator.mediaSession.metadata = metadata ? new window.MediaMetadata(metadata) : null;
+            }
+        } catch (error) {
+            console.debug('Media session metadata unavailable', error);
+        }
+    }
+
+    function setPlaybackSource(url, reciter, ayah) {
+        const audio = elements.coreAudio;
+        const pageLabel = `Sayfa ${state.currentPage}`;
+        const page = state.pagesData[state.currentPage];
+        const metadata = {
+            title: ayah ? `${SURAH_NAMES[ayah.surah - 1]} ${ayah.surah}:${ayah.ayah}` : pageLabel,
+            artist: page ? `Cüz ${page.juz} · ${pageLabel}` : pageLabel,
+            album: reciter
+        };
+        audio.onplaying = () => {
+            if (!audio.paused && audio.currentSrc === url) {
+                setMediaMetadata(metadata);
+            }
+        };
+        audio.src = url;
+    }
+
+    function clearMediaMetadata() {
+        elements.coreAudio.onplaying = null;
+        setMediaMetadata(null);
+    }
+
     function togglePlay() {
         if (state.isPlaying) {
             pauseAudio();
@@ -539,13 +577,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const pageStr = state.currentPage.toString().padStart(3, '0');
         const url = `${RECITERS.fallbackAr}${pageStr}.mp3`;
         
-        elements.coreAudio.src = url;
+        setPlaybackSource(url, 'Haktan Kuran');
         elements.coreAudio.play().then(() => {
             state.isPlaying = true;
             elements.playPauseBtn.textContent = 'Duraklat';
             elements.playingInfo.innerHTML = `<strong>Haktan Kuran</strong> (${state.currentPage}. Sayfa Dinleniyor...)`;
         }).catch(e => {
             console.error(e);
+            if (elements.coreAudio.src === url) clearMediaMetadata();
             elements.playingInfo.textContent = 'Sayfa Sesi Bulunamadı';
         });
     }
@@ -582,7 +621,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         state.retryCount = 0; 
         state.isPlaying = true; // Oynatma niyetini hemen belirt (Timeout kontrolü için)
-        elements.coreAudio.src = url;
+        setPlaybackSource(url, RECITER_NAMES[state.reciter] || RECITER_NAMES.everyayah, ayahObj);
         elements.coreAudio.load();
 
         // PENDING ZAMAN AŞIMI (TIMEOUT) - BAŞLANGIÇ
@@ -681,8 +720,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (state.isFallbackAttempting) return;
 
         const faultyUrl = customUrl || elements.coreAudio.src;
-        const reciterNames = { davutkaya: 'Davut Kaya', osmansahin: 'Osman Şahin', everyayah: 'M. Alafasy' };
-        const currentReciterName = reciterNames[state.reciter] || state.reciter;
+        const currentReciterName = RECITER_NAMES[state.reciter] || state.reciter;
         
         // MANUEL TIKLAMADA RETRY YAPMA, DİREKT FALLBACK'E GEÇ
         if (state.isManualTrigger) {
@@ -741,22 +779,24 @@ document.addEventListener('DOMContentLoaded', () => {
                 let aStr = ayahObj.ayah.toString().padStart(3, '0');
                 
                 const fallbackReciter = state.reciter === 'davutkaya' ? 'Alafasy_128kbps' : 'Husary_64kbps';
-                const fallbackName = state.reciter === 'davutkaya' ? 'M. Alafasy (Yedek)' : 'Husary (Yedek)';
+                const fallbackName = state.reciter === 'davutkaya' ? 'M. Alafasy' : 'Husary';
 
-                elements.coreAudio.src = `https://everyayah.com/data/${fallbackReciter}/${sStr}${aStr}.mp3`;
+                const fallbackUrl = `https://everyayah.com/data/${fallbackReciter}/${sStr}${aStr}.mp3`;
+                setPlaybackSource(fallbackUrl, fallbackName, ayahObj);
                 elements.coreAudio.load();
 
                 setTimeout(() => {
                     elements.coreAudio.play().then(() => {
                         state.isPlaying = true;
                         elements.playPauseBtn.textContent = 'Duraklat';
-                        elements.playingInfo.innerHTML = `⚠️ <strong>${fallbackName}</strong> (${SURAH_NAMES[ayahObj.surah - 1]} ${ayahObj.ayah})`;
+                        elements.playingInfo.innerHTML = `⚠️ <strong>${fallbackName} (Yedek)</strong> (${SURAH_NAMES[ayahObj.surah - 1]} ${ayahObj.ayah})`;
                         
                         document.querySelectorAll('.ayah').forEach(el => el.classList.remove('active'));
                         const activeSpan = document.querySelector(`.ayah[data-index="${state.currentAyahIndex}"]`);
                         if(activeSpan) activeSpan.classList.add('active');
                     }).catch(err => {
                         console.error("Yedek de yüklenemedi:", err);
+                        if (elements.coreAudio.src === fallbackUrl) clearMediaMetadata();
                         elements.playingInfo.innerHTML = `❌ Hiçbir ses kaynağı yüklenemedi (<strong>${currentReciterName}</strong> + Yedek)`;
                         state.isPlaying = false;
                         elements.playPauseBtn.textContent = 'Başlat';
@@ -838,6 +878,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function stopAudio() {
         elements.coreAudio.pause();
+        clearMediaMetadata();
         elements.coreAudio.currentTime = 0;
         state.isPlaying = false;
         state.currentAyahIndex = -1;
